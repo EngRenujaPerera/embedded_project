@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EcoDrop — Smart Bottle Recycling & Rewards</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --card: #121b2e;
+      --card-border: #1e2d4a;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --primary: #10b981;
+      --primary-hover: #059669;
+      --accent: #38bdf8;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+
+    body {
+      background: radial-gradient(circle at top, #132238, var(--bg) 60%);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px 16px 40px;
+    }
+
+    .container { width: 100%; max-width: 480px; }
+
+    header {
+      text-align: center;
+      margin-bottom: 22px;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.15);
+      color: var(--primary);
+      font-size: 0.78rem;
+      font-weight: 600;
+      letter-spacing: 0.4px;
+      margin-bottom: 8px;
+    }
+
+    h1 { font-size: 1.65rem; font-weight: 700; }
+    header p { color: var(--muted); font-size: 0.92rem; margin-top: 4px; }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      padding: 20px;
+      margin-bottom: 16px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+    }
+
+    .step-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+    }
+
+    .step-title { font-size: 1.05rem; font-weight: 600; }
+
+    .status-pill {
+      font-size: 0.78rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+
+    .status-disconnected { background: rgba(239, 68, 68, 0.16); color: #fca5a5; }
+    .status-connected { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; }
+    .status-waiting { background: rgba(245, 158, 11, 0.16); color: #fcd34d; }
+
+    button {
+      width: 100%;
+      padding: 13px 16px;
+      border: none;
+      border-radius: 12px;
+      font-size: 0.96rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.08s ease, background 0.2s ease, opacity 0.2s ease;
+    }
+
+    button:active { transform: scale(0.98); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .btn-primary { background: var(--primary); color: #052e16; }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+
+    .btn-secondary {
+      background: #1e293b;
+      color: var(--text);
+      border: 1px solid #334155;
+      margin-top: 10px;
+    }
+
+    .btn-danger {
+      background: rgba(239, 68, 68, 0.18);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      margin-top: 12px;
+    }
+
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; }
+
+    input {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid #334155;
+      background: #0f172a;
+      color: var(--text);
+      font-size: 1rem;
+      margin-bottom: 12px;
+      outline: none;
+    }
+
+    input:focus { border-color: var(--accent); }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin: 14px 0;
+    }
+
+    .stat-box {
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      border-radius: 12px;
+      padding: 12px 8px;
+      text-align: center;
+    }
+
+    .stat-value { font-size: 1.35rem; font-weight: 700; color: var(--accent); }
+    .stat-label { font-size: 0.75rem; color: var(--muted); margin-top: 4px; }
+
+    .reward-highlight .stat-value { color: var(--primary); }
+
+    .lifetime-bar {
+      background: rgba(56, 189, 248, 0.08);
+      border: 1px solid rgba(56, 189, 248, 0.2);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 0.84rem;
+      color: #bae6fd;
+      display: flex;
+      justify-content: space-between;
+      margin-top: 8px;
+    }
+
+    .log-box {
+      background: #090e1a;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      font-size: 0.78rem;
+      color: #94a3b8;
+      max-height: 110px;
+      overflow-y: auto;
+      margin-top: 12px;
+    }
+
+    .hidden { display: none; }
+    .note { font-size: 0.8rem; color: var(--muted); margin-top: 8px; line-height: 1.4; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <span class="badge">SMART REVERSE VENDING</span>
+      <h1>EcoDrop Bottle Rewards</h1>
+      <p>Connect via Bluetooth, verify your phone, and earn LKR rewards</p>
+    </header>
+
+    <!-- STEP 1: BLUETOOTH CONNECTION -->
+    <section class="card" id="stepBluetooth">
+      <div class="step-header">
+        <span class="step-title">1. Machine Bluetooth</span>
+        <span class="status-pill status-disconnected" id="btBadge">Disconnected</span>
+      </div>
+      <p class="note" style="margin-bottom: 12px;">
+        Pair with the recycling machine so the LCD confirms your connection.
+      </p>
+      <button class="btn-primary" id="btnConnectBt">Connect to Machine (Bluetooth)</button>
+      <button class="btn-secondary" id="btnDemoMode">Use Simulation Mode (No Hardware)</button>
+    </section>
+
+    <!-- STEP 2: PHONE REGISTRATION / LOOKUP -->
+    <section class="card hidden" id="stepUser">
+      <div class="step-header">
+        <span class="step-title">2. User Verification</span>
+        <span class="status-pill status-waiting" id="userBadge">Pending</span>
+      </div>
+      <label for="phoneInput">Mobile Number (e.g., 0771234567)</label>
+      <input type="tel" id="phoneInput" placeholder="07X XXX XXXX" maxlength="15" />
+      <input type="text" id="nameInput" placeholder="Name (optional for new user)" />
+      <button class="btn-primary" id="btnCheckUser">Continue & Verify Number</button>
+      <p class="note" id="userStatusMsg"></p>
+    </section>
+
+    <!-- STEP 3: ACTIVE DISPOSAL & LIVE SUMMARY -->
+    <section class="card hidden" id="stepSession">
+      <div class="step-header">
+        <span class="step-title">3. Disposal Summary</span>
+        <span class="status-pill status-connected" id="syncBadge">Synced</span>
+      </div>
+
+      <p class="note">
+        Account: <strong id="displayPhone" style="color: #fff;">—</strong>
+        <span id="newUserTag" class="badge hidden" style="margin-left: 6px;">NEW USER</span>
+      </p>
+
+      <div class="stats-grid">
+        <div class="stat-box">
+          <div class="stat-value" id="sessionSmall">0</div>
+          <div class="stat-label">Small (1 LKR)</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-value" id="sessionLarge">0</div>
+          <div class="stat-label">Large (2 LKR)</div>
+        </div>
+        <div class="stat-box reward-highlight">
+          <div class="stat-value" id="sessionReward">0 LKR</div>
+          <div class="stat-label">Session Reward</div>
+        </div>
+      </div>
+
+      <div class="lifetime-bar">
+        <span>Total Recorded in Sheet:</span>
+        <strong id="lifetimeSummary">0 Small | 0 Large | 0 LKR</strong>
+      </div>
+
+      <!-- Optional test buttons for simulation mode -->
+      <div id="simControls" class="hidden" style="margin-top: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+        <button class="btn-secondary" style="margin-top:0;" onclick="handleBottleEvent('SMALL')">+ Sim Small Bottle</button>
+        <button class="btn-secondary" style="margin-top:0;" onclick="handleBottleEvent('LARGE')">+ Sim Large Bottle</button>
+      </div>
+
+      <button class="btn-danger" id="btnFinishSession">Finish & Disconnect</button>
+
+      <div class="log-box" id="activityLog">Waiting for machine events...</div>
+    </section>
+  </div>
+
+  <script>
+    // =========================================================================
+    // CONFIGURATION: Paste your deployed Google Apps Script Web App URL here
+    // =========================================================================
+    const APPS_SCRIPT_URL = "YOUR_GOOGLE_APPS_SCRIPT_WEB_APP_URL";
+
+    // Standard HM-10 / MLT-BT05 BLE UART Service & Characteristic UUIDs
+    // (Adjust if using a custom ESP32 BLE service UUID)
+    const BLE_SERVICE_UUID = 0xFFE0;
+    const BLE_CHAR_UUID    = 0xFFE1;
+
+    let bleDevice = null;
+    let bleCharacteristic = null;
+    let isDemoMode = false;
+    let rxBuffer = "";
+
+    const state = {
+      phone: "",
+      name: "",
+      sessionSmall: 0,
+      sessionLarge: 0,
+      totalSmall: 0,
+      totalLarge: 0
+    };
+
+    const el = (id) => document.getElementById(id);
+
+    function logEvent(msg) {
+      const box = el("activityLog");
+      const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      box.innerHTML = `[${time}] ${msg}<br>` + box.innerHTML;
+    }
+
+    // -------------------------------------------------------------------------
+    // 1. BLUETOOTH CONNECTION
+    // -------------------------------------------------------------------------
+    el("btnConnectBt").addEventListener("click", async () => {
+      if (!navigator.bluetooth) {
+        alert("Web Bluetooth is not supported in this browser. Use Chrome on Android/Desktop or click Simulation Mode.");
+        return;
+      }
+
+      try {
+        el("btBadge").textContent = "Connecting...";
+        el("btBadge").className = "status-pill status-waiting";
+
+        bleDevice = await navigator.bluetooth.requestDevice({
+          acceptAllDevices: true,
+          optionalServices: [BLE_SERVICE_UUID]
+        });
+
+        bleDevice.addEventListener("gattserverdisconnected", onBtDisconnected);
+
+        const server = await bleDevice.gatt.connect();
+        const service = await server.getPrimaryService(BLE_SERVICE_UUID);
+        bleCharacteristic = await service.getCharacteristic(BLE_CHAR_UUID);
+
+        await bleCharacteristic.startNotifications();
+        bleCharacteristic.addEventListener("characteristicvaluechanged", onBleDataReceived);
+
+        // Notify ATmega328P so LCD displays "BT CONNECTED"
+        await sendToMachine("BT_CONN\n");
+
+        el("btBadge").textContent = "Connected";
+        el("btBadge").className = "status-pill status-connected";
+        el("stepUser").classList.remove("hidden");
+        logEvent(`Connected to ${bleDevice.name || "Machine"}`);
+      } catch (err) {
+        console.error(err);
+        el("btBadge").textContent = "Disconnected";
+        el("btBadge").className = "status-pill status-disconnected";
+        alert("Bluetooth connection failed: " + err.message);
+      }
+    });
+
+    el("btnDemoMode").addEventListener("click", () => {
+      isDemoMode = true;
+      el("btBadge").textContent = "Simulated";
+      el("btBadge").className = "status-pill status-connected";
+      el("stepUser").classList.remove("hidden");
+      el("simControls").classList.remove("hidden");
+      logEvent("Simulation mode enabled.");
+    });
+
+    async function sendToMachine(text) {
+      if (isDemoMode || !bleCharacteristic) return;
+      const encoder = new TextEncoder();
+      await bleCharacteristic.writeValue(encoder.encode(text));
+    }
+
+    function onBtDisconnected() {
+      el("btBadge").textContent = "Disconnected";
+      el("btBadge").className = "status-pill status-disconnected";
+      logEvent("Bluetooth disconnected.");
+    }
+
+    function onBleDataReceived(event) {
+      const decoder = new TextDecoder();
+      rxBuffer += decoder.decode(event.target.value);
+
+      let lines = rxBuffer.split("\n");
+      rxBuffer = lines.pop(); // keep incomplete line
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim().toUpperCase();
+        if (line === "BOTTLE:SMALL") {
+          handleBottleEvent("SMALL");
+        } else if (line === "BOTTLE:LARGE") {
+          handleBottleEvent("LARGE");
+        } else if (line === "SESSION:FINISHED") {
+          logEvent("Machine finished coin dispensing.");
+        }
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. PHONE LOOKUP & NEW USER REGISTRATION (GOOGLE SHEETS)
+    // -------------------------------------------------------------------------
+    el("btnCheckUser").addEventListener("click", async () => {
+      const phone = el("phoneInput").value.replace(/\s+/g, "").trim();
+      const name = el("nameInput").value.trim();
+
+      if (!/^\+?\d{9,12}$/.test(phone)) {
+        el("userStatusMsg").textContent = "Please enter a valid 9–12 digit phone number.";
+        return;
+      }
+
+      el("btnCheckUser").disabled = true;
+      el("userStatusMsg").textContent = "Checking Google Sheet records...";
+
+      try {
+        const res = await callSheetApi({
+          action: "lookup_or_register",
+          phone,
+          name
+        });
+
+        state.phone = phone;
+        state.name = res.name || name || "User";
+        state.totalSmall = Number(res.smallCount || 0);
+        state.totalLarge = Number(res.largeCount || 0);
+        state.sessionSmall = 0;
+        state.sessionLarge = 0;
+
+        el("userBadge").textContent = res.isNew ? "Registered" : "Verified";
+        el("userBadge").className = "status-pill status-connected";
+        el("displayPhone").textContent = `${state.phone} (${state.name})`;
+
+        if (res.isNew) {
+          el("newUserTag").classList.remove("hidden");
+        } else {
+          el("newUserTag").classList.add("hidden");
+        }
+
+        await sendToMachine(`USER_OK:${state.phone}\n`);
+
+        updateSummaryUI();
+        el("stepSession").classList.remove("hidden");
+        el("userStatusMsg").textContent = res.isNew
+          ? "New user registered in Google Sheet. You may insert bottles now."
+          : "Welcome back! Existing record loaded.";
+        logEvent(res.isNew ? `Registered new user ${state.phone}` : `Loaded existing user ${state.phone}`);
+      } catch (err) {
+        el("userStatusMsg").textContent = "Error connecting to Google Sheet: " + err.message;
+      } finally {
+        el("btnCheckUser").disabled = false;
+      }
+    });
+
+    // -------------------------------------------------------------------------
+    // 3. HANDLE BOTTLE DISPOSAL & UPDATE GOOGLE SHEET
+    // -------------------------------------------------------------------------
+    async function handleBottleEvent(type) {
+      if (!state.phone) {
+        logEvent(`Ignored ${type} bottle — verify phone number first.`);
+        return;
+      }
+
+      if (type === "SMALL") {
+        state.sessionSmall++;
+        state.totalSmall++;
+      } else if (type === "LARGE") {
+        state.sessionLarge++;
+        state.totalLarge++;
+      }
+
+      updateSummaryUI();
+      logEvent(`${type} bottle disposed (+${type === "LARGE" ? 2 : 1} LKR). Updating Sheet...`);
+
+      el("syncBadge").textContent = "Syncing...";
+      el("syncBadge").className = "status-pill status-waiting";
+
+      try {
+        const res = await callSheetApi({
+          action: "add_bottle",
+          phone: state.phone,
+          bottleType: type
+        });
+
+        if (res.smallCount !== undefined) state.totalSmall = Number(res.smallCount);
+        if (res.largeCount !== undefined) state.totalLarge = Number(res.largeCount);
+
+        updateSummaryUI();
+        el("syncBadge").textContent = "Synced";
+        el("syncBadge").className = "status-pill status-connected";
+        logEvent("Google Sheet updated.");
+      } catch (err) {
+        el("syncBadge").textContent = "Sync Failed";
+        el("syncBadge").className = "status-pill status-disconnected";
+        logEvent("Sheet sync error: " + err.message);
+      }
+    }
+
+    function updateSummaryUI() {
+      const sessionReward = state.sessionSmall + state.sessionLarge * 2;
+      const totalReward = state.totalSmall + state.totalLarge * 2;
+
+      el("sessionSmall").textContent = state.sessionSmall;
+      el("sessionLarge").textContent = state.sessionLarge;
+      el("sessionReward").textContent = `${sessionReward} LKR`;
+      el("lifetimeSummary").textContent = `${state.totalSmall} Small | ${state.totalLarge} Large | ${totalReward} LKR`;
+    }
+
+    el("btnFinishSession").addEventListener("click", async () => {
+      await sendToMachine("FINISHED\n");
+      logEvent("Session finished.");
+      if (bleDevice && bleDevice.gatt.connected) {
+        bleDevice.gatt.disconnect();
+      }
+      state.phone = "";
+      el("stepSession").classList.add("hidden");
+      el("stepUser").classList.add("hidden");
+    });
+
+    // -------------------------------------------------------------------------
+    // API HELPER (Google Apps Script)
+    // -------------------------------------------------------------------------
+    async function callSheetApi(payload) {
+      // Local fallback if APPS_SCRIPT_URL has not been configured yet
+      if (APPS_SCRIPT_URL === "YOUR_GOOGLE_APPS_SCRIPT_WEB_APP_URL") {
+        const db = JSON.parse(localStorage.getItem("ecodrop_mock_db") || "{}");
+        if (payload.action === "lookup_or_register") {
+          if (!db[payload.phone]) {
+            db[payload.phone] = { name: payload.name || "User", smallCount: 0, largeCount: 0 };
+            localStorage.setItem("ecodrop_mock_db", JSON.stringify(db));
+            return { isNew: true, ...db[payload.phone] };
+          }
+          return { isNew: false, ...db[payload.phone] };
+        }
+        if (payload.action === "add_bottle") {
+          const user = db[payload.phone] || { name: "User", smallCount: 0, largeCount: 0 };
+          if (payload.bottleType === "SMALL") user.smallCount++;
+          if (payload.bottleType === "LARGE") user.largeCount++;
+          db[payload.phone] = user;
+          localStorage.setItem("ecodrop_mock_db", JSON.stringify(db));
+          return user;
+        }
+      }
+
+      const response = await fetch(APPS_SCRIPT_URL, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify(payload)
+      });
+
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      if (data.error) throw new Error(data.error);
+      return data;
+    }
+  </script>
+</body>
+</html>
