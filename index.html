@@ -192,10 +192,10 @@
         <span class="status-pill status-disconnected" id="btBadge">Disconnected</span>
       </div>
       <p class="note" style="margin-bottom: 12px;">
-        Pair with the recycling machine so the LCD confirms your connection.
+        Connect to the recycling machine via Bluetooth so the LCD confirms connection.
       </p>
       <button class="btn-primary" id="btnConnectBt">Connect to Machine (Bluetooth)</button>
-      <button class="btn-secondary" id="btnDemoMode">Use Simulation Mode (No Hardware)</button>
+      <button class="btn-secondary hidden" id="btnReconnectBt">Reconnect Bluetooth</button>
     </section>
 
     <!-- STEP 2: PHONE REGISTRATION / LOOKUP -->
@@ -243,32 +243,21 @@
         <strong id="lifetimeSummary">0 Small | 0 Large | 0 LKR</strong>
       </div>
 
-      <!-- Optional test buttons for simulation mode -->
-      <div id="simControls" class="hidden" style="margin-top: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
-        <button class="btn-secondary" style="margin-top:0;" onclick="handleBottleEvent('SMALL')">+ Sim Small Bottle</button>
-        <button class="btn-secondary" style="margin-top:0;" onclick="handleBottleEvent('LARGE')">+ Sim Large Bottle</button>
-      </div>
-
       <button class="btn-danger" id="btnFinishSession">Finish & Disconnect</button>
 
-      <div class="log-box" id="activityLog">Waiting for machine events...</div>
+      <div class="log-box" id="activityLog">Waiting for Bluetooth bottle events...</div>
     </section>
   </div>
 
   <script>
-    // =========================================================================
-    // CONFIGURATION: Paste your deployed Google Apps Script Web App URL here
-    // =========================================================================
-    const APPS_SCRIPT_URL = "YOUR_GOOGLE_APPS_SCRIPT_WEB_APP_URL";
+    const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxDn4wrxub6mG-EceFl2H56j18pRK2iyDKlkrj0ocVUfD-14rq_XHQ-xzHyO0UeDfjKbQ/exec";
 
-    // Standard HM-10 / MLT-BT05 BLE UART Service & Characteristic UUIDs
-    // (Adjust if using a custom ESP32 BLE service UUID)
+    // Standard BLE UART Service & Characteristic UUIDs (e.g., HM-10 / MLT-BT05)
     const BLE_SERVICE_UUID = 0xFFE0;
     const BLE_CHAR_UUID    = 0xFFE1;
 
     let bleDevice = null;
     let bleCharacteristic = null;
-    let isDemoMode = false;
     let rxBuffer = "";
 
     const state = {
@@ -288,12 +277,38 @@
       box.innerHTML = `[${time}] ${msg}<br>` + box.innerHTML;
     }
 
-    // -------------------------------------------------------------------------
-    // 1. BLUETOOTH CONNECTION
-    // -------------------------------------------------------------------------
+    function setBtConnectedUI(connected) {
+      if (connected) {
+        el("btBadge").textContent = "Connected";
+        el("btBadge").className = "status-pill status-connected";
+        el("btnReconnectBt").classList.add("hidden");
+        el("stepUser").classList.remove("hidden");
+      } else {
+        el("btBadge").textContent = "Disconnected";
+        el("btBadge").className = "status-pill status-disconnected";
+        if (bleDevice) {
+          el("btnReconnectBt").classList.remove("hidden");
+        }
+      }
+    }
+
+    async function attachBleNotifications() {
+      const server = bleDevice.gatt.connected ? bleDevice.gatt : await bleDevice.gatt.connect();
+      const service = await server.getPrimaryService(BLE_SERVICE_UUID);
+      bleCharacteristic = await service.getCharacteristic(BLE_CHAR_UUID);
+
+      await bleCharacteristic.startNotifications();
+      bleCharacteristic.removeEventListener("characteristicvaluechanged", onBleDataReceived);
+      bleCharacteristic.addEventListener("characteristicvaluechanged", onBleDataReceived);
+
+      await sendToMachine("BT_CONN\n");
+      setBtConnectedUI(true);
+      logEvent(`Connected to ${bleDevice.name || "Machine"}`);
+    }
+
     el("btnConnectBt").addEventListener("click", async () => {
       if (!navigator.bluetooth) {
-        alert("Web Bluetooth is not supported in this browser. Use Chrome on Android/Desktop or click Simulation Mode.");
+        alert("Web Bluetooth is not supported in this browser. Open this HTTPS page in Chrome on Android or Desktop.");
         return;
       }
 
@@ -306,48 +321,42 @@
           optionalServices: [BLE_SERVICE_UUID]
         });
 
+        bleDevice.removeEventListener("gattserverdisconnected", onBtDisconnected);
         bleDevice.addEventListener("gattserverdisconnected", onBtDisconnected);
 
-        const server = await bleDevice.gatt.connect();
-        const service = await server.getPrimaryService(BLE_SERVICE_UUID);
-        bleCharacteristic = await service.getCharacteristic(BLE_CHAR_UUID);
-
-        await bleCharacteristic.startNotifications();
-        bleCharacteristic.addEventListener("characteristicvaluechanged", onBleDataReceived);
-
-        // Notify ATmega328P so LCD displays "BT CONNECTED"
-        await sendToMachine("BT_CONN\n");
-
-        el("btBadge").textContent = "Connected";
-        el("btBadge").className = "status-pill status-connected";
-        el("stepUser").classList.remove("hidden");
-        logEvent(`Connected to ${bleDevice.name || "Machine"}`);
+        await attachBleNotifications();
       } catch (err) {
         console.error(err);
-        el("btBadge").textContent = "Disconnected";
-        el("btBadge").className = "status-pill status-disconnected";
+        bleCharacteristic = null;
+        setBtConnectedUI(false);
         alert("Bluetooth connection failed: " + err.message);
       }
     });
 
-    el("btnDemoMode").addEventListener("click", () => {
-      isDemoMode = true;
-      el("btBadge").textContent = "Simulated";
-      el("btBadge").className = "status-pill status-connected";
-      el("stepUser").classList.remove("hidden");
-      el("simControls").classList.remove("hidden");
-      logEvent("Simulation mode enabled.");
+    el("btnReconnectBt").addEventListener("click", async () => {
+      if (!bleDevice) return;
+      try {
+        el("btBadge").textContent = "Reconnecting...";
+        el("btBadge").className = "status-pill status-waiting";
+        await attachBleNotifications();
+      } catch (err) {
+        console.error(err);
+        setBtConnectedUI(false);
+        alert("Reconnect failed: " + err.message);
+      }
     });
 
     async function sendToMachine(text) {
-      if (isDemoMode || !bleCharacteristic) return;
+      if (!bleCharacteristic || !bleDevice || !bleDevice.gatt.connected) {
+        throw new Error("Bluetooth is not connected.");
+      }
       const encoder = new TextEncoder();
       await bleCharacteristic.writeValue(encoder.encode(text));
     }
 
     function onBtDisconnected() {
-      el("btBadge").textContent = "Disconnected";
-      el("btBadge").className = "status-pill status-disconnected";
+      bleCharacteristic = null;
+      setBtConnectedUI(false);
       logEvent("Bluetooth disconnected.");
     }
 
@@ -355,25 +364,31 @@
       const decoder = new TextDecoder();
       rxBuffer += decoder.decode(event.target.value);
 
-      let lines = rxBuffer.split("\n");
-      rxBuffer = lines.pop(); // keep incomplete line
+      const lines = rxBuffer.split("\n");
+      rxBuffer = lines.pop();
 
       for (const rawLine of lines) {
         const line = rawLine.trim().toUpperCase();
+        if (!line) continue;
+
         if (line === "BOTTLE:SMALL") {
           handleBottleEvent("SMALL");
         } else if (line === "BOTTLE:LARGE") {
           handleBottleEvent("LARGE");
         } else if (line === "SESSION:FINISHED") {
-          logEvent("Machine finished coin dispensing.");
+          logEvent("Machine completed coin dispensing.");
+        } else {
+          logEvent(`RX: ${line}`);
         }
       }
     }
 
-    // -------------------------------------------------------------------------
-    // 2. PHONE LOOKUP & NEW USER REGISTRATION (GOOGLE SHEETS)
-    // -------------------------------------------------------------------------
     el("btnCheckUser").addEventListener("click", async () => {
+      if (!bleDevice || !bleDevice.gatt.connected || !bleCharacteristic) {
+        el("userStatusMsg").textContent = "Connect to the machine via Bluetooth first.";
+        return;
+      }
+
       const phone = el("phoneInput").value.replace(/\s+/g, "").trim();
       const name = el("nameInput").value.trim();
 
@@ -414,19 +429,16 @@
         updateSummaryUI();
         el("stepSession").classList.remove("hidden");
         el("userStatusMsg").textContent = res.isNew
-          ? "New user registered in Google Sheet. You may insert bottles now."
-          : "Welcome back! Existing record loaded.";
+          ? "New user registered in Google Sheet. Insert bottles into the machine."
+          : "Existing record loaded. Insert bottles into the machine.";
         logEvent(res.isNew ? `Registered new user ${state.phone}` : `Loaded existing user ${state.phone}`);
       } catch (err) {
-        el("userStatusMsg").textContent = "Error connecting to Google Sheet: " + err.message;
+        el("userStatusMsg").textContent = "Verification failed: " + err.message;
       } finally {
         el("btnCheckUser").disabled = false;
       }
     });
 
-    // -------------------------------------------------------------------------
-    // 3. HANDLE BOTTLE DISPOSAL & UPDATE GOOGLE SHEET
-    // -------------------------------------------------------------------------
     async function handleBottleEvent(type) {
       if (!state.phone) {
         logEvent(`Ignored ${type} bottle — verify phone number first.`);
@@ -442,7 +454,7 @@
       }
 
       updateSummaryUI();
-      logEvent(`${type} bottle disposed (+${type === "LARGE" ? 2 : 1} LKR). Updating Sheet...`);
+      logEvent(`${type} bottle received from Bluetooth (+${type === "LARGE" ? 2 : 1} LKR). Syncing Sheet...`);
 
       el("syncBadge").textContent = "Syncing...";
       el("syncBadge").className = "status-pill status-waiting";
@@ -479,41 +491,25 @@
     }
 
     el("btnFinishSession").addEventListener("click", async () => {
-      await sendToMachine("FINISHED\n");
-      logEvent("Session finished.");
+      try {
+        await sendToMachine("FINISHED\n");
+        logEvent("Sent FINISHED command to machine.");
+      } catch (err) {
+        logEvent("Could not send FINISHED over Bluetooth: " + err.message);
+      }
+
       if (bleDevice && bleDevice.gatt.connected) {
         bleDevice.gatt.disconnect();
       }
+
       state.phone = "";
       el("stepSession").classList.add("hidden");
       el("stepUser").classList.add("hidden");
+      el("userBadge").textContent = "Pending";
+      el("userBadge").className = "status-pill status-waiting";
     });
 
-    // -------------------------------------------------------------------------
-    // API HELPER (Google Apps Script)
-    // -------------------------------------------------------------------------
     async function callSheetApi(payload) {
-      // Local fallback if APPS_SCRIPT_URL has not been configured yet
-      if (APPS_SCRIPT_URL === "YOUR_GOOGLE_APPS_SCRIPT_WEB_APP_URL") {
-        const db = JSON.parse(localStorage.getItem("ecodrop_mock_db") || "{}");
-        if (payload.action === "lookup_or_register") {
-          if (!db[payload.phone]) {
-            db[payload.phone] = { name: payload.name || "User", smallCount: 0, largeCount: 0 };
-            localStorage.setItem("ecodrop_mock_db", JSON.stringify(db));
-            return { isNew: true, ...db[payload.phone] };
-          }
-          return { isNew: false, ...db[payload.phone] };
-        }
-        if (payload.action === "add_bottle") {
-          const user = db[payload.phone] || { name: "User", smallCount: 0, largeCount: 0 };
-          if (payload.bottleType === "SMALL") user.smallCount++;
-          if (payload.bottleType === "LARGE") user.largeCount++;
-          db[payload.phone] = user;
-          localStorage.setItem("ecodrop_mock_db", JSON.stringify(db));
-          return user;
-        }
-      }
-
       const response = await fetch(APPS_SCRIPT_URL, {
         method: "POST",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
