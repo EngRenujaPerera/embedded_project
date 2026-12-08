@@ -145,9 +145,7 @@
       margin-top: 10px;
     }
 
-    /* ============================================================
-       3D TRANSPARENT WATER BOTTLE STAGE
-       ============================================================ */
+    /* 3D TRANSPARENT WATER BOTTLE STAGE */
     .stage-3d {
       perspective: 900px;
       background: radial-gradient(circle at 50% 30%, rgba(56, 189, 248, 0.14), rgba(6, 12, 24, 0.92) 75%);
@@ -167,7 +165,6 @@
       align-items: center;
       justify-content: center;
       transform-style: preserve-3d;
-      transition: transform 0.35s ease;
     }
 
     .bottle-3d {
@@ -175,15 +172,13 @@
       width: 74px;
       height: 168px;
       transform-style: preserve-3d;
-      transform: rotateY(-18deg) rotateX(6deg) scale(0.92);
-      transition: transform 0.35s ease;
+      transition: width 0.3s ease, height 0.3s ease;
       animation: floatBottle 3.4s ease-in-out infinite;
     }
 
     .bottle-3d.is-large {
       width: 88px;
       height: 184px;
-      transform: rotateY(-18deg) rotateX(6deg) scale(1.03);
     }
 
     @keyframes floatBottle {
@@ -335,7 +330,7 @@
       font-family: ui-monospace, SFMono-Regular, monospace;
       font-size: 0.76rem;
       color: #94a3b8;
-      max-height: 115px;
+      max-height: 130px;
       overflow-y: auto;
       margin-top: 12px;
     }
@@ -410,7 +405,7 @@
         </div>
       </div>
 
-      <!-- WEB ACTION BUTTONS (REPLACING MANUAL PUSHBUTTONS) -->
+      <!-- WEB ACTION BUTTONS -->
       <button class="btn-accent" id="btnScanBottle">Check / Detect Bottle</button>
 
       <div class="btn-row">
@@ -444,13 +439,22 @@
 
   <script>
     const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxDn4wrxub6mG-EceFl2H56j18pRK2iyDKlkrj0ocVUfD-14rq_XHQ-xzHyO0UeDfjKbQ/exec";
-    const BLE_SERVICE_UUID = 0xFFE0;
-    const BLE_CHAR_UUID    = 0xFFE1;
+
+    // Common BLE UART profiles: HM-10 / MLT-BT05 (0xFFE0/0xFFE1) & Nordic UART (6E400001...)
+    const BLE_PROFILES = [
+      { service: 0xFFE0, rx: 0xFFE1, tx: 0xFFE1 },
+      {
+        service: "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
+        tx:      "6e400002-b5a3-f393-e0a9-e50e24dcca9e",
+        rx:      "6e400003-b5a3-f393-e0a9-e50e24dcca9e"
+      }
+    ];
 
     let bleDevice = null;
-    let bleChar = null;
+    let bleWriteChar = null;
+    let bleNotifyChar = null;
     let rxBuffer = "";
-    let pendingBottleType = null; // "SMALL" or "LARGE"
+    let pendingBottleType = null;
 
     const state = {
       phone: "",
@@ -471,10 +475,9 @@
     function setDetectedPreview(type) {
       pendingBottleType = (type === "SMALL" || type === "LARGE") ? type : null;
       const bottleEl = $("bottle3d");
-      bottleEl.classList.remove("is-large");
+      bottleEl.classList.toggle("is-large", pendingBottleType === "LARGE");
 
       if (pendingBottleType === "LARGE") {
-        bottleEl.classList.add("is-large");
         $("detectedLabel").textContent = "DETECTED: LARGE BOTTLE (2 LKR)";
         $("detectedSub").textContent = "Both IR sensors triggered. Confirm to dispose.";
         $("btnConfirmDispose").disabled = false;
@@ -511,20 +514,55 @@
       }
     }
 
+    async function writeCharacteristicBytes(charObj, bytes) {
+      const props = charObj.properties || {};
+      if (props.writeWithoutResponse && typeof charObj.writeValueWithoutResponse === "function") {
+        await charObj.writeValueWithoutResponse(bytes);
+      } else if (typeof charObj.writeValueWithResponse === "function") {
+        await charObj.writeValueWithResponse(bytes);
+      } else {
+        await charObj.writeValue(bytes);
+      }
+    }
+
     async function sendBle(cmd) {
-      if (!bleChar || !bleDevice || !bleDevice.gatt.connected) {
+      if (!bleWriteChar || !bleDevice || !bleDevice.gatt.connected) {
         throw new Error("Bluetooth is not connected.");
       }
-      await bleChar.writeValue(new TextEncoder().encode(cmd));
+      const encoded = new TextEncoder().encode(cmd);
+      await writeCharacteristicBytes(bleWriteChar, encoded);
+      logMsg(`TX -> ${cmd.trim()}`);
     }
 
     async function bindBle() {
       const server = bleDevice.gatt.connected ? bleDevice.gatt : await bleDevice.gatt.connect();
-      const service = await server.getPrimaryService(BLE_SERVICE_UUID);
-      bleChar = await service.getCharacteristic(BLE_CHAR_UUID);
-      await bleChar.startNotifications();
-      bleChar.removeEventListener("characteristicvaluechanged", onBleRx);
-      bleChar.addEventListener("characteristicvaluechanged", onBleRx);
+
+      let matched = null;
+      for (const prof of BLE_PROFILES) {
+        try {
+          const service = await server.getPrimaryService(prof.service);
+          const txChar = await service.getCharacteristic(prof.tx);
+          const rxChar = await service.getCharacteristic(prof.rx);
+          matched = { txChar, rxChar };
+          break;
+        } catch (_) {
+          // Try next profile
+        }
+      }
+
+      if (!matched) {
+        throw new Error("No compatible BLE UART service (0xFFE0 or NUS) found on device.");
+      }
+
+      bleWriteChar = matched.txChar;
+      bleNotifyChar = matched.rxChar;
+
+      if (bleNotifyChar.properties.notify || bleNotifyChar.properties.indicate) {
+        await bleNotifyChar.startNotifications();
+        bleNotifyChar.removeEventListener("characteristicvaluechanged", onBleRx);
+        bleNotifyChar.addEventListener("characteristicvaluechanged", onBleRx);
+      }
+
       await sendBle("BT_CONN\n");
       updateBtPill(true);
       logMsg(`Connected to ${bleDevice.name || "Machine"}`);
@@ -540,14 +578,16 @@
         $("btPill").className = "pill pill-wait";
         bleDevice = await navigator.bluetooth.requestDevice({
           acceptAllDevices: true,
-          optionalServices: [BLE_SERVICE_UUID]
+          optionalServices: BLE_PROFILES.map((p) => p.service)
         });
         bleDevice.removeEventListener("gattserverdisconnected", onBleOff);
         bleDevice.addEventListener("gattserverdisconnected", onBleOff);
         await bindBle();
       } catch (err) {
-        bleChar = null;
+        bleWriteChar = null;
+        bleNotifyChar = null;
         updateBtPill(false);
+        logMsg("BT connect error: " + err.message);
         alert("Bluetooth error: " + err.message);
       }
     });
@@ -560,12 +600,14 @@
         await bindBle();
       } catch (err) {
         updateBtPill(false);
+        logMsg("Reconnect error: " + err.message);
         alert("Reconnect failed: " + err.message);
       }
     });
 
     function onBleOff() {
-      bleChar = null;
+      bleWriteChar = null;
+      bleNotifyChar = null;
       updateBtPill(false);
       logMsg("Bluetooth disconnected.");
     }
@@ -578,16 +620,14 @@
       for (const raw of parts) {
         const msg = raw.trim().toUpperCase();
         if (!msg) continue;
+        logMsg(`RX <- ${msg}`);
 
         if (msg === "DETECTED:SMALL") {
           setDetectedPreview("SMALL");
-          logMsg("IR detected SMALL bottle.");
         } else if (msg === "DETECTED:LARGE") {
           setDetectedPreview("LARGE");
-          logMsg("IR detected LARGE bottle.");
         } else if (msg === "DETECTED:NONE") {
           setDetectedPreview(null);
-          logMsg("No valid bottle detected by IR.");
         } else if (msg === "DISPOSED:SMALL") {
           finalizeBottleInSheet("SMALL");
         } else if (msg === "DISPOSED:LARGE") {
@@ -603,7 +643,7 @@
     }
 
     $("btnVerify").addEventListener("click", async () => {
-      if (!bleDevice || !bleDevice.gatt.connected || !bleChar) {
+      if (!bleDevice || !bleDevice.gatt.connected || !bleWriteChar) {
         $("userMsg").textContent = "Connect to the machine via Bluetooth first.";
         return;
       }
@@ -653,9 +693,11 @@
       try {
         $("btnScanBottle").disabled = true;
         $("detectedLabel").textContent = "CHECKING SENSORS...";
-        $("detectedSub").textContent = "Reading IR bottle sensors...";
+        $("detectedSub").textContent = "Sending SCAN over Bluetooth...";
         await sendBle("SCAN\n");
       } catch (err) {
+        $("detectedLabel").textContent = "CHECK FAILED";
+        $("detectedSub").textContent = err.message;
         logMsg("Scan error: " + err.message);
       } finally {
         $("btnScanBottle").disabled = false;
@@ -673,7 +715,6 @@
 
       try {
         await sendBle(`DISPOSE:${typeToDispose}\n`);
-        logMsg(`Sent DISPOSE:${typeToDispose}`);
       } catch (err) {
         $("btnScanBottle").disabled = false;
         setDetectedPreview(typeToDispose);
@@ -726,7 +767,6 @@
     $("btnFinishSession").addEventListener("click", async () => {
       try {
         await sendBle("FINISH\n");
-        logMsg("Sent FINISH command to machine.");
       } catch (err) {
         logMsg("Finish send warning: " + err.message);
       }
